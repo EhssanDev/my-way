@@ -1,6 +1,7 @@
-# Piano Lock
+# Tab Remote
 
-App locker whose key is a secret piano melody (7+ notes). Pick apps to lock; opening one shows a piano overlay
-that only goes away after the correct melody is played. A backup PIN covers a forgotten melody.
+Control an Android tablet from an Android phone over the same Wi-Fi: touchpad mouse (move, click, drag, scroll),
+volume, brightness, media keys, system buttons, typing and launching apps.
 
-Built by GitHub Actions: artifact `pianolock-debug`.
+One APK, two roles: install it on both devices, pick "Tablet" on the tablet and "Phone" on the phone.
+Built by GitHub Actions: artifact `tabremote-debug`.
