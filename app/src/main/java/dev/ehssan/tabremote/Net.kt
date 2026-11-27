@@ -1,4 +1,4 @@
-package dev.ehssan.myway
+package dev.ehssan.tabremote
 
 import java.security.MessageDigest
 import java.security.SecureRandom

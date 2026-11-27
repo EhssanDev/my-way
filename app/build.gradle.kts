@@ -3,16 +3,38 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ksPath: String? = System.getenv("KEYSTORE_FILE")
+
 android {
-    namespace = "dev.ehssan.myway"
-    compileSdk = 34
+    namespace = "dev.ehssan.tabremote"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.ehssan.myway"
+        applicationId = "dev.ehssan.tabremote"
         minSdk = 29
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (ksPath != null) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (ksPath != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {

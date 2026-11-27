@@ -1,4 +1,4 @@
-package dev.ehssan.myway
+package dev.ehssan.tabremote
 
 import android.app.Notification
 import android.app.NotificationChannel

@@ -1,4 +1,4 @@
-package dev.ehssan.myway
+package dev.ehssan.tabremote
 
 import android.content.Context
 import android.graphics.Canvas

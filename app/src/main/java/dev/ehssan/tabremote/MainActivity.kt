@@ -1,4 +1,4 @@
-package dev.ehssan.myway
+package dev.ehssan.tabremote
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -157,11 +157,25 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
         content = FrameLayout(this)
         content.setBackgroundColor(bg)
+        content.setOnApplyWindowInsetsListener { v, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+            }
+            ins
+        }
         setContentView(content)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                val b = back
+                if (b != null) b() else finish()
+            }
+        }
         Client.onStatus = { onClientStatus() }
         Client.onLine = { l -> onLine(l) }
         Host.onChange = { if (cfg().getString("role", "") == "tablet" && !inRemote) showTablet() }
@@ -200,6 +214,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (Build.VERSION.SDK_INT >= 33) return
         val b = back
         if (b != null) b() else super.onBackPressed()
     }
