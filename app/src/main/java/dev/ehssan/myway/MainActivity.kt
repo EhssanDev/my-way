@@ -521,7 +521,7 @@ class MainActivity : Activity() {
         root.addView(top)
 
         val body = FrameLayout(this)
-        root.addView(body, lpw(0).also { it.height = 0; it.weight = 1f })
+        root.addView(body, lp(-1, 0).also { it.weight = 1f })
 
         val tabs = LinearLayout(this)
         tabs.setPadding(dp(8), dp(6), dp(8), dp(8))
@@ -581,7 +581,7 @@ class MainActivity : Activity() {
         val pad = Touchpad(this)
         pad.sens = Store.sens(this)
         pad.send = { Client.send(it) }
-        col.addView(pad, lpw(0).also { it.height = 0; it.weight = 1f })
+        col.addView(pad, lp(-1, 0).also { it.weight = 1f })
         col.addView(
             label("حرّك بإصبع · نقرة = ضغط · اضغط مطولاً ثم حرّك = سحب · إصبعان = تمرير · نقرة بإصبعين = رجوع", 12f, sub)
                 .also { it.gravity = Gravity.CENTER; it.setPadding(dp(4), dp(8), dp(4), dp(8)) }
