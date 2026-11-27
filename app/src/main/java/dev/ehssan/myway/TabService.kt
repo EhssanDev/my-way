@@ -10,6 +10,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.view.Choreographer
+import android.widget.FrameLayout
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -117,8 +120,40 @@ class TabService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var wm: WindowManager? = null
     private var cursor: CursorView? = null
+    private var layer: FrameLayout? = null
     private var cx = 0f
     private var cy = 0f
+    private var px = 0f
+    private var py = 0f
+    private var animating = false
+    private var wifiLock: WifiManager.WifiLock? = null
+    private val mvLock = Any()
+    private var mdx = 0f
+    private var mdy = 0f
+    private var mPosted = false
+
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(t: Long) {
+            val v = cursor
+            if (v == null) {
+                animating = false
+                return
+            }
+            val ex = px - cx
+            val ey = py - cy
+            if (Math.abs(ex) < 0.5f && Math.abs(ey) < 0.5f) {
+                cx = px
+                cy = py
+                animating = false
+            } else {
+                cx += ex * 0.55f
+                cy += ey * 0.55f
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+            v.translationX = cx
+            v.translationY = cy
+        }
+    }
     private var server: ServerSocket? = null
     private var nsd: NsdManager? = null
     private var reg: NsdManager.RegistrationListener? = null
@@ -132,6 +167,11 @@ class TabService : AccessibilityService() {
         super.onServiceConnected()
         Host.service = this
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        try {
+            val w = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifiLock = w.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "tabremote").also { it.acquire() }
+        } catch (e: Exception) {
+        }
         startServer()
         main.post { Host.onChange?.invoke() }
     }
@@ -147,6 +187,10 @@ class TabService : AccessibilityService() {
         } catch (e: Exception) {
         }
         removeCursor()
+        try {
+            wifiLock?.release()
+        } catch (e: Exception) {
+        }
         main.post { Host.onChange?.invoke() }
         return super.onUnbind(intent)
     }
@@ -325,10 +369,28 @@ class TabService : AccessibilityService() {
             "M" -> {
                 val dx = p[1].toFloat()
                 val dy = p[2].toFloat()
-                main.post { move(dx, dy) }
+                synchronized(mvLock) {
+                    mdx += dx
+                    mdy += dy
+                    if (!mPosted) {
+                        mPosted = true
+                        main.post {
+                            var a: Float
+                            var b: Float
+                            synchronized(mvLock) {
+                                a = mdx
+                                b = mdy
+                                mdx = 0f
+                                mdy = 0f
+                                mPosted = false
+                            }
+                            move(a, b)
+                        }
+                    }
+                }
             }
 
-            "TAP" -> main.post { ensureCursor(); tap(cx, cy, 40) }
+            "TAP" -> main.post { ensureCursor(); tap(px, py, 40) }
             "DS" -> main.post { dragStart() }
             "DE" -> main.post { dragEnd() }
             "SCR" -> {
@@ -455,13 +517,30 @@ class TabService : AccessibilityService() {
     private fun ensureCursor() {
         if (cursor != null) return
         val dm = screen()
-        if (cx == 0f && cy == 0f) {
-            cx = dm.widthPixels / 2f
-            cy = dm.heightPixels / 2f
+        if (px == 0f && py == 0f) {
+            px = dm.widthPixels / 2f
+            py = dm.heightPixels / 2f
+            cx = px
+            cy = py
         }
+        val f = FrameLayout(this)
         val v = CursorView(this)
+        f.addView(v, FrameLayout.LayoutParams(-2, -2))
+        v.translationX = cx
+        v.translationY = cy
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
         try {
-            wm?.addView(v, params(cx.toInt(), cy.toInt()))
+            wm?.addView(f, lp)
+            layer = f
             cursor = v
         } catch (e: Exception) {
         }
@@ -469,27 +548,28 @@ class TabService : AccessibilityService() {
 
     private fun removeCursor() {
         main.removeCallbacks(hideCursor)
-        val v = cursor ?: return
+        val f = layer ?: return
+        layer = null
         cursor = null
         try {
-            wm?.removeView(v)
+            wm?.removeView(f)
         } catch (e: Exception) {
         }
     }
 
     private fun move(dx: Float, dy: Float) {
         ensureCursor()
-        val dm = screen()
-        cx = (cx + dx).coerceIn(0f, dm.widthPixels - 1f)
-        cy = (cy + dy).coerceIn(0f, dm.heightPixels - 1f)
         val v = cursor ?: return
-        try {
-            wm?.updateViewLayout(v, params(cx.toInt(), cy.toInt()))
-        } catch (e: Exception) {
-        }
+        val dm = screen()
+        px = (px + dx).coerceIn(0f, dm.widthPixels - 1f)
+        py = (py + dy).coerceIn(0f, dm.heightPixels - 1f)
         v.visibility = View.VISIBLE
         main.removeCallbacks(hideCursor)
         main.postDelayed(hideCursor, 4000)
+        if (!animating) {
+            animating = true
+            Choreographer.getInstance().postFrameCallback(frame)
+        }
         if (dStroke != null) dragPump()
     }
 
@@ -506,12 +586,12 @@ class TabService : AccessibilityService() {
         if (scrollBusy || dStroke != null) return
         ensureCursor()
         val dm = screen()
-        val x2 = (cx + dx).coerceIn(1f, dm.widthPixels - 1f)
-        val y2 = (cy + dy).coerceIn(1f, dm.heightPixels - 1f)
-        val dist = Math.hypot((x2 - cx).toDouble(), (y2 - cy).toDouble())
+        val x2 = (px + dx).coerceIn(1f, dm.widthPixels - 1f)
+        val y2 = (py + dy).coerceIn(1f, dm.heightPixels - 1f)
+        val dist = Math.hypot((x2 - px).toDouble(), (y2 - py).toDouble())
         if (dist < 2) return
         val path = Path()
-        path.moveTo(cx, cy)
+        path.moveTo(px, py)
         path.lineTo(x2, y2)
         val dur = maxOf(100L, (dist * 1.4).toLong())
         scrollBusy = true
@@ -537,8 +617,8 @@ class TabService : AccessibilityService() {
     private fun dragStart() {
         if (dStroke != null) return
         ensureCursor()
-        dLx = cx
-        dLy = cy
+        dLx = px
+        dLy = py
         dEnd = false
         val path = Path()
         path.moveTo(dLx, dLy)
@@ -565,8 +645,8 @@ class TabService : AccessibilityService() {
     private fun dragPump() {
         val s = dStroke ?: return
         if (dBusy) return
-        val tx = cx
-        val ty = cy
+        val tx = px
+        val ty = py
         val ending = dEnd
         if (!ending && tx == dLx && ty == dLy) return
         val path = Path()

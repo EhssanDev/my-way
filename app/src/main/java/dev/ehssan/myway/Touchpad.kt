@@ -44,12 +44,21 @@ class Touchpad(ctx: Context) : View(ctx) {
     private var most = 0
     private var scrolled = false
     private var running = false
+    private var down = false
+    private var fx = 0f
+    private var fy = 0f
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
         bg.color = Color.rgb(24, 27, 38)
         edge.color = Color.rgb(54, 60, 82)
         edge.style = Paint.Style.STROKE
         edge.strokeWidth = 2f * d
+        dot.color = Color.argb(70, 139, 92, 246)
+        hint.color = Color.rgb(110, 118, 140)
+        hint.textAlign = Paint.Align.CENTER
+        hint.textSize = 15f * d
     }
 
     private val hold = Runnable {
@@ -63,7 +72,7 @@ class Touchpad(ctx: Context) : View(ctx) {
     private val tick = object : Runnable {
         override fun run() {
             flush(false)
-            if (running) h.postDelayed(this, 16)
+            if (running) h.postDelayed(this, 8)
         }
     }
 
@@ -94,6 +103,14 @@ class Touchpad(ctx: Context) : View(ctx) {
         r.set(2f * d, 2f * d, width - 2f * d, height - 2f * d)
         c.drawRoundRect(r, 22f * d, 22f * d, bg)
         c.drawRoundRect(r, 22f * d, 22f * d, edge)
+        if (down) {
+            c.drawCircle(fx, fy, 34f * d, dot)
+        } else {
+            c.drawText("حرّك إصبعك هنا", width / 2f, height / 2f - 6f * d, hint)
+            hint.textSize = 12f * d
+            c.drawText("نقرة = ضغط · إصبعان = تمرير", width / 2f, height / 2f + 18f * d, hint)
+            hint.textSize = 15f * d
+        }
     }
 
     private fun cx(e: MotionEvent): Float {
@@ -110,6 +127,10 @@ class Touchpad(ctx: Context) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val slop = 8f * d
+        fx = cx(e)
+        fy = cy(e)
+        down = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
+        invalidate()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mode = 1
@@ -160,7 +181,7 @@ class Touchpad(ctx: Context) : View(ctx) {
                         val dx = x - lx
                         val dy = y - ly
                         val v = hypot(dx, dy)
-                        val gain = sens * (1.2f + min(v / (3f * d), 3f) * 0.6f)
+                        val gain = sens * (1f + min(v / (6f * d), 2.5f) * 0.5f)
                         accX += dx * gain
                         accY += dy * gain
                     }

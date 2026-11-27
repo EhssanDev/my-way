@@ -21,6 +21,8 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.net.wifi.WifiManager
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -39,8 +41,8 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private val bg = Color.rgb(14, 16, 22)
-    private val card = Color.rgb(28, 32, 42)
-    private val chipBg = Color.rgb(44, 49, 66)
+    private val card = Color.rgb(24, 28, 40)
+    private val chipBg = Color.rgb(42, 47, 64)
     private val violet = Color.rgb(139, 92, 246)
     private val sub = Color.rgb(160, 168, 184)
     private val green = Color.rgb(52, 211, 153)
@@ -59,10 +61,13 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun cfg() = getSharedPreferences("tabremote", Context.MODE_PRIVATE)
 
-    private fun rounded(c: Int, r: Int): GradientDrawable {
+    private val line = Color.rgb(48, 54, 74)
+
+    private fun rounded(c: Int, r: Int, stroke: Boolean = false): GradientDrawable {
         val d = GradientDrawable()
         d.setColor(c)
         d.cornerRadius = dp(r).toFloat()
+        if (stroke) d.setStroke(dp(1), line)
         return d
     }
 
@@ -80,9 +85,63 @@ class MainActivity : Activity() {
         v.gravity = Gravity.CENTER
         v.background = rounded(if (primary) violet else chipBg, 14)
         v.setPadding(dp(14), dp(13), dp(14), dp(13))
-        v.setOnClickListener { onClick() }
+        v.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            onClick()
+        }
         return v
     }
+
+    /** Big square key used for remote controls. */
+    private fun key(t: String, sp: Float = 22f, primary: Boolean = false, onClick: () -> Unit): TextView {
+        val v = button(t, primary, sp, onClick)
+        v.setPadding(dp(4), 0, dp(4), 0)
+        return v
+    }
+
+    private fun row(vararg v: View): LinearLayout {
+        val r = LinearLayout(this)
+        for ((i, x) in v.withIndex()) {
+            r.addView(x, LinearLayout.LayoutParams(0, dp(54), 1f).also { it.marginStart = dp(if (i == 0) 0 else 8) })
+        }
+        return r
+    }
+
+    private fun cardBox(): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.background = rounded(card, 20, true)
+        c.setPadding(dp(16), dp(14), dp(16), dp(16))
+        return c
+    }
+
+    private fun badge(n: String): TextView {
+        val b = label(n, 14f, Color.WHITE, true)
+        b.gravity = Gravity.CENTER
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(violet)
+        b.background = g
+        return b
+    }
+
+    private fun head(n: String, title: String, right: View? = null): LinearLayout {
+        val h = LinearLayout(this)
+        h.gravity = Gravity.CENTER_VERTICAL
+        if (n.isNotEmpty()) h.addView(badge(n), LinearLayout.LayoutParams(dp(28), dp(28)).also { it.marginEnd = dp(10) })
+        h.addView(label(title, 17f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        if (right != null) h.addView(right)
+        return h
+    }
+
+    private fun pill(t: String, c: Int): TextView {
+        val v = label(t, 12f, c, true)
+        v.setPadding(dp(10), dp(4), dp(10), dp(4))
+        v.background = rounded(Color.argb(40, Color.red(c), Color.green(c), Color.blue(c)), 20)
+        return v
+    }
+
+    private fun sec(t: String): TextView = label(t, 13f, sub, true).also { it.setPadding(dp(4), dp(18), dp(4), dp(8)) }
 
     private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
     private fun lpw(h: Int = -2) = LinearLayout.LayoutParams(0, h, 1f)
@@ -113,6 +172,7 @@ class MainActivity : Activity() {
         Host.onChange = null
         Client.onStatus = null
         Client.onLine = null
+        lockWifi(false)
         super.onDestroy()
     }
 
@@ -158,15 +218,34 @@ class MainActivity : Activity() {
 
     // ---------- role ----------
 
+    private fun roleCard(emoji: String, title: String, desc: String, onClick: () -> Unit): LinearLayout {
+        val c = LinearLayout(this)
+        c.gravity = Gravity.CENTER_VERTICAL
+        c.background = rounded(card, 22, true)
+        c.setPadding(dp(18), dp(20), dp(18), dp(20))
+        c.addView(label(emoji, 34f), LinearLayout.LayoutParams(-2, -2).also { it.marginEnd = dp(16) })
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(label(title, 18f, Color.WHITE, true))
+        t.addView(label(desc, 13f, sub).also { it.setPadding(0, dp(3), 0, 0) })
+        c.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        c.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            onClick()
+        }
+        return c
+    }
+
     private fun showRoles() {
         back = null
         inRemote = false
         val (sv, col) = scroller()
-        col.addView(label("Tab Remote", 28f, Color.WHITE, true))
-        col.addView(label("تحكم بتابلتك من جوالك عبر الواي فاي", 14f, sub).also { it.setPadding(0, dp(4), 0, dp(20)) })
-        col.addView(label("ثبّت التطبيق على الجهازين، ثم اختر دور كل جهاز:", 14f, sub).also { it.setPadding(0, 0, 0, dp(10)) })
-        col.addView(button("هذا الجهاز هو التابلت", true, 17f) { setRole("tablet") })
-        col.addView(button("هذا الجهاز هو الجوال (الريموت)", false, 17f) { setRole("phone") }, gap(lp(-1, -2), 10))
+        col.addView(label("Tab Remote", 32f, Color.WHITE, true).also { it.setPadding(0, dp(24), 0, 0) })
+        col.addView(label("تحكم بتابلتك من جوالك عبر الواي فاي", 15f, sub).also { it.setPadding(0, dp(6), 0, dp(28)) })
+        col.addView(label("ما هو هذا الجهاز؟", 14f, sub, true).also { it.setPadding(dp(4), 0, 0, dp(10)) })
+        col.addView(roleCard("📱", "هذا هو الجوال", "الريموت: ماوس وصوت وكتابة وتطبيقات") { setRole("phone") }, lp(-1, -2))
+        col.addView(roleCard("📟", "هذا هو التابلت", "الجهاز الذي سيتم التحكم به") { setRole("tablet") }, gap(lp(-1, -2), 12))
+        col.addView(label("ثبّت التطبيق على الجهازين ثم اختر لكل جهاز دوره. تظهر هذه الشاشة مرة واحدة فقط.", 12f, sub).also { it.setPadding(dp(6), dp(20), dp(6), 0) })
         setScreen(sv)
     }
 
@@ -188,71 +267,79 @@ class MainActivity : Activity() {
 
     private fun accessibilityOn() = Host.service != null
 
+    private var leftView: TextView? = null
+
     private fun showTablet() {
         back = null
         inRemote = false
         val (sv, col) = scroller()
-        col.addView(label("التابلت", 26f, Color.WHITE, true))
-        col.addView(label("هذا الجهاز ينفّذ أوامر الجوال.", 14f, sub).also { it.setPadding(0, dp(2), 0, dp(14)) })
+        col.addView(label("التابلت", 28f, Color.WHITE, true))
+        col.addView(label("اتبع الخطوتين ليتحكم جوالك بهذا التابلت.", 14f, sub).also { it.setPadding(0, dp(4), 0, dp(16)) })
 
+        // step 1
         val on = accessibilityOn()
-        val st = LinearLayout(this)
-        st.orientation = LinearLayout.VERTICAL
-        st.background = rounded(card, 18)
-        st.setPadding(dp(16), dp(14), dp(16), dp(14))
-        st.addView(label(if (on) "الخدمة تعمل" else "الخدمة غير مفعّلة", 17f, if (on) green else red, true))
+        val st = cardBox()
+        st.addView(head("1", "تفعيل الخدمة", pill(if (on) "تعمل ✓" else "متوقفة", if (on) green else red)))
         if (on) {
-            val addr = if (Host.ip.isNotEmpty()) Host.ip + ":" + Host.port else "..."
-            st.addView(label("العنوان: $addr", 13f, sub).also { it.setPadding(0, dp(4), 0, 0) })
             val live = Host.live.toList()
             st.addView(
-                label(if (live.isEmpty()) "لا يوجد جوال متصل" else "متصل: " + live.joinToString("، "), 13f, if (live.isEmpty()) sub else green)
-                    .also { it.setPadding(0, dp(2), 0, 0) }
+                label(if (live.isEmpty()) "بانتظار اتصال الجوال" else "متصل الآن: " + live.joinToString("، "), 14f, if (live.isEmpty()) sub else green, live.isNotEmpty())
+                    .also { it.setPadding(0, dp(10), 0, 0) }
             )
+            if (Host.ip.isNotEmpty()) st.addView(label("العنوان: ${Host.ip}:${Host.port}", 12f, sub).also { it.setPadding(0, dp(4), 0, 0) })
         } else {
-            st.addView(label("فعّل «Tab Remote» من إعدادات إمكانية الوصول ليتمكن الجوال من التحكم.", 13f, sub).also { it.setPadding(0, dp(4), 0, 0) })
-            st.addView(button("فتح إعدادات إمكانية الوصول", true) {
+            st.addView(label("اضغط الزر، ثم اختر «Tab Remote» وفعّله. هذا يسمح للجوال بالنقر والتمرير على هذا التابلت.", 13f, sub).also { it.setPadding(0, dp(10), 0, dp(12)) })
+            st.addView(button("فتح الإعدادات", true, 16f) {
                 try {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 } catch (e: Exception) {
                 }
-            }, gap(lp(-1, -2), 12))
+            }, lp(-1, -2))
         }
         col.addView(st, lp(-1, -2))
 
-        // pairing
-        val pc = LinearLayout(this)
-        pc.orientation = LinearLayout.VERTICAL
-        pc.background = rounded(card, 18)
-        pc.setPadding(dp(16), dp(14), dp(16), dp(14))
-        pc.addView(label("اقتران جهاز جديد", 17f, Color.WHITE, true))
+        // step 2
+        val pc = cardBox()
+        pc.addView(head("2", "اقتران الجوال"))
+        leftView = null
         val code = Host.code
         if (code != null && Host.codeValid()) {
-            val left = ((Host.codeUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            val c = label(code.substring(0, 3) + " " + code.substring(3), 40f, Color.rgb(196, 181, 253), true)
+            val c = label(code.substring(0, 3) + " " + code.substring(3), 44f, Color.rgb(196, 181, 253), true)
             c.gravity = Gravity.CENTER
-            c.setPadding(0, dp(10), 0, dp(4))
-            pc.addView(c, lp(-1, -2))
-            pc.addView(label("أدخل هذا الرمز في الجوال (يصلح لمدة $left ثانية)", 13f, sub).also { it.gravity = Gravity.CENTER })
+            c.background = rounded(Color.rgb(18, 20, 30), 16)
+            c.setPadding(0, dp(16), 0, dp(16))
+            pc.addView(c, gap(lp(-1, -2), 12))
+            val lv = label("", 13f, sub)
+            lv.gravity = Gravity.CENTER
+            lv.setPadding(0, dp(10), 0, 0)
+            leftView = lv
+            pc.addView(lv, lp(-1, -2))
+            pc.addView(label("أدخل هذا الرمز في الجوال عند الضغط على «اقتران».", 12f, sub).also { it.gravity = Gravity.CENTER; it.setPadding(0, dp(4), 0, 0) })
         } else {
-            pc.addView(label(if (code != null && Host.fails >= 5) "تم إيقاف الاقتران بعد محاولات خاطئة كثيرة." else "اضغط الزر لإظهار رمز يدخله الجوال مرة واحدة.", 13f, sub).also { it.setPadding(0, dp(4), 0, 0) })
-            pc.addView(button("إظهار رمز الاقتران", true) {
+            pc.addView(
+                label(
+                    if (code != null && Host.fails >= 5) "أُوقف الاقتران بعد محاولات خاطئة كثيرة. اطلب رمزاً جديداً."
+                    else "اضغط الزر ليظهر رمز من 6 أرقام تدخله في الجوال مرة واحدة فقط.",
+                    13f, sub
+                ).also { it.setPadding(0, dp(10), 0, dp(12)) }
+            )
+            pc.addView(button("إظهار رمز الاقتران", on, 16f) {
                 Host.newCode()
                 showTablet()
-            }, gap(lp(-1, -2), 12))
+            }, lp(-1, -2))
         }
         col.addView(pc, gap(lp(-1, -2), 12))
 
         val devs = Host.devices(this)
         if (devs.isNotEmpty()) {
-            col.addView(label("الأجهزة المقترنة", 14f, sub, true).also { it.setPadding(dp(4), dp(16), 0, dp(6)) })
+            col.addView(sec("الأجهزة المقترنة"))
             for (d in devs) {
                 val r = LinearLayout(this)
                 r.gravity = Gravity.CENTER_VERTICAL
-                r.background = rounded(card, 14)
-                r.setPadding(dp(14), dp(10), dp(10), dp(10))
-                r.addView(label(d.name, 15f, Color.WHITE, true), lpw())
-                r.addView(button("حذف") {
+                r.background = rounded(card, 16, true)
+                r.setPadding(dp(16), dp(10), dp(10), dp(10))
+                r.addView(label("📱  " + d.name, 15f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(button("حذف", false, 13f) {
                     AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setMessage("إلغاء اقتران ${d.name}؟")
                         .setPositiveButton("إلغاء الاقتران") { _, _ ->
@@ -267,91 +354,119 @@ class MainActivity : Activity() {
         }
 
         if (!Settings.System.canWrite(this)) {
-            col.addView(label("للتحكم بسطوع الشاشة من الجوال امنح التطبيق إذن تعديل إعدادات النظام:", 12f, sub).also { it.setPadding(dp(4), dp(16), dp(4), dp(6)) })
-            col.addView(button("منح إذن السطوع") {
+            col.addView(sec("اختياري"))
+            val bc = cardBox()
+            bc.addView(label("للتحكم بسطوع الشاشة من الجوال امنح التطبيق إذن تعديل إعدادات النظام.", 13f, sub))
+            bc.addView(button("منح إذن السطوع", false, 14f) {
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
                 } catch (e: Exception) {
                 }
-            })
+            }, gap(lp(-1, -2), 10))
+            col.addView(bc, lp(-1, -2))
         }
         col.addView(
-            label("نصيحة: استثنِ التطبيق من «توفير البطارية» حتى لا يوقف النظام الخدمة، واترك الواي فاي يعمل أثناء السكون.", 12f, sub)
-                .also { it.setPadding(dp(4), dp(16), dp(4), 0) }
+            label("💡 استثنِ التطبيق من «توفير البطارية» حتى لا يوقف النظام الخدمة، وأبقِ الواي فاي يعمل أثناء السكون.", 12f, sub)
+                .also { it.setPadding(dp(6), dp(18), dp(6), 0) }
         )
         changeRole(col)
         setScreen(sv)
 
-        // keep the pairing countdown and connection list fresh
-        val r = object : Runnable {
-            override fun run() {
-                if (cfg().getString("role", "") == "tablet" && !inRemote) {
-                    showTablet()
+        if (leftView != null) {
+            val r = object : Runnable {
+                override fun run() {
+                    if (cfg().getString("role", "") != "tablet" || inRemote) return
+                    if (!Host.codeValid()) {
+                        showTablet()
+                        return
+                    }
+                    val left = ((Host.codeUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                    leftView?.text = "ينتهي بعد $left ثانية"
+                    main.postDelayed(this, 1000)
                 }
             }
+            refresh = r
+            r.run()
         }
-        refresh = r
-        main.postDelayed(r, 2000)
     }
 
     // ---------- phone: choose a tablet ----------
 
     private fun myName() = Build.MODEL
 
+    private var autoTried = false
+
+    private fun tabletRow(name: String, sub1: String, subColor: Int, action: String, primary: Boolean, onClick: () -> Unit, extra: View? = null): LinearLayout {
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.background = rounded(card, 18, true)
+        r.setPadding(dp(16), dp(14), dp(12), dp(14))
+        r.addView(label("📟", 26f), LinearLayout.LayoutParams(-2, -2).also { it.marginEnd = dp(12) })
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(label(name, 17f, Color.WHITE, true))
+        t.addView(label(sub1, 12f, subColor))
+        r.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        if (extra != null) r.addView(extra, LinearLayout.LayoutParams(-2, -2).also { it.marginEnd = dp(8) })
+        r.addView(button(action, primary, 14f, onClick))
+        return r
+    }
+
     private fun showPhoneHome() {
         inRemote = false
         wantConnected = false
         back = null
         val (sv, col) = scroller()
-        col.addView(label("الريموت", 26f, Color.WHITE, true))
-        col.addView(label("اختر التابلت للتحكم به (على نفس شبكة الواي فاي).", 14f, sub).also { it.setPadding(0, dp(2), 0, dp(14)) })
+        col.addView(label("الريموت", 28f, Color.WHITE, true))
+        col.addView(label("اختر التابلت للتحكم به. يجب أن يكون الجهازان على نفس الواي فاي.", 14f, sub).also { it.setPadding(0, dp(4), 0, dp(14)) })
 
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         col.addView(box, lp(-1, -2))
 
-        val status = label("", 13f, sub)
-        status.setPadding(dp(4), dp(10), dp(4), 0)
-
         fun draw() {
             box.removeAllViews()
             val saved = Store.all(this)
             val f = finder?.found ?: emptyMap()
-            if (saved.isNotEmpty()) box.addView(label("الأجهزة المقترنة", 14f, sub, true).also { it.setPadding(dp(4), 0, 0, dp(6)) })
+            if (saved.isNotEmpty()) box.addView(sec("أجهزتي"))
             for (s in saved) {
                 val addr = f[s.name]
-                val r = LinearLayout(this)
-                r.gravity = Gravity.CENTER_VERTICAL
-                r.background = rounded(card, 16)
-                r.setPadding(dp(16), dp(14), dp(12), dp(14))
-                val t = LinearLayout(this)
-                t.orientation = LinearLayout.VERTICAL
-                t.addView(label(s.name, 17f, Color.WHITE, true))
-                t.addView(label(if (addr != null) "متاح على الشبكة" else "لم يظهر بعد، سيُجرَّب العنوان المحفوظ", 12f, if (addr != null) green else sub))
-                r.addView(t, lpw())
-                r.addView(button("حذف", false, 13f) {
-                    Store.remove(this, s.name)
-                    draw()
-                })
-                r.setOnClickListener {
-                    val a = f[s.name]
-                    connect(a?.first ?: s.host, a?.second ?: s.port, s.secret, null, s.name)
+                val del = label("🗑", 18f, sub)
+                del.setPadding(dp(8), dp(8), dp(8), dp(8))
+                del.setOnClickListener {
+                    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setMessage("حذف ${s.name} من القائمة؟")
+                        .setPositiveButton("حذف") { _, _ ->
+                            Store.remove(this, s.name)
+                            draw()
+                        }
+                        .setNegativeButton("رجوع", null)
+                        .show()
                 }
-                box.addView(r, gap(lp(-1, -2), 8))
+                box.addView(
+                    tabletRow(
+                        s.name,
+                        if (addr != null) "● متاح على الشبكة" else "لم يظهر بعد، سيُجرَّب العنوان المحفوظ",
+                        if (addr != null) green else sub,
+                        "اتصال", true,
+                        { connect(addr?.first ?: s.host, addr?.second ?: s.port, s.secret, null, s.name) },
+                        del
+                    ),
+                    gap(lp(-1, -2), 8)
+                )
             }
             val fresh = f.filter { e -> saved.none { it.name == e.key } }
-            if (fresh.isNotEmpty()) box.addView(label("تابلتات جديدة على الشبكة", 14f, sub, true).also { it.setPadding(dp(4), dp(14), 0, dp(6)) })
+            if (fresh.isNotEmpty()) box.addView(sec("تابلتات جديدة على الشبكة"))
             for ((name, a) in fresh) {
-                val r = LinearLayout(this)
-                r.gravity = Gravity.CENTER_VERTICAL
-                r.background = rounded(card, 16)
-                r.setPadding(dp(16), dp(14), dp(12), dp(14))
-                r.addView(label(name, 17f, Color.WHITE, true), lpw())
-                r.addView(button("اقتران", true, 13f) { askCode(a.first, a.second) })
-                box.addView(r, gap(lp(-1, -2), 8))
+                box.addView(tabletRow(name, "غير مقترن بعد", sub, "اقتران", true, { askCode(a.first, a.second) }), gap(lp(-1, -2), 8))
             }
             if (saved.isEmpty() && fresh.isEmpty()) {
-                box.addView(label("جارٍ البحث عن تابلت... تأكد أنه يعمل وأن الخدمة مفعّلة عليه وأن الجهازين على نفس الواي فاي.", 13f, sub).also { it.setPadding(dp(4), dp(4), dp(4), 0) })
+                val e = cardBox()
+                e.addView(label("جارٍ البحث عن تابلت...", 16f, Color.WHITE, true))
+                e.addView(label("1. افتح التطبيق على التابلت واختر «هذا هو التابلت».", 13f, sub).also { it.setPadding(0, dp(10), 0, 0) })
+                e.addView(label("2. فعّل الخدمة من إعدادات إمكانية الوصول.", 13f, sub).also { it.setPadding(0, dp(4), 0, 0) })
+                e.addView(label("3. اضغط «إظهار رمز الاقتران» ثم اقترن من هنا.", 13f, sub).also { it.setPadding(0, dp(4), 0, 0) })
+                box.addView(e, gap(lp(-1, -2), 8))
             }
         }
 
@@ -361,8 +476,7 @@ class MainActivity : Activity() {
         fd.start()
         draw()
 
-        col.addView(status)
-        col.addView(button("اتصال يدوي بعنوان IP") {
+        col.addView(button("اتصال يدوي بعنوان IP", false, 14f) {
             val ip = EditText(this)
             ip.hint = "مثال: 192.168.1.20"
             ip.inputType = InputType.TYPE_CLASS_TEXT
@@ -378,9 +492,15 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("إلغاء", null)
                 .show()
-        }, gap(lp(-1, -2), 14))
+        }, gap(lp(-1, -2), 16))
         changeRole(col)
         setScreen(sv)
+
+        if (!autoTried) {
+            autoTried = true
+            val last = cfg().getString("last", "")
+            Store.all(this).firstOrNull { it.name == last }?.let { connect(it.host, it.port, it.secret, null, it.name) }
+        }
     }
 
     private fun askCode(host: String, port: Int) {
@@ -409,6 +529,7 @@ class MainActivity : Activity() {
             val tn = if (name.isNotEmpty()) name else knownName ?: host
             if (newSecret != null) Store.save(this, Saved(tn, host, port, newSecret))
             else if (secret != null) Store.save(this, Saved(knownName ?: tn, host, port, secret))
+            cfg().edit().putString("last", if (newSecret != null) tn else knownName ?: tn).apply()
             wantConnected = true
             finder?.stop()
             showRemote()
@@ -495,8 +616,39 @@ class MainActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private fun lockWifi(on: Boolean) {
+        try {
+            if (on) {
+                if (wifiLock == null) {
+                    val w = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    wifiLock = w.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "tabremote")
+                }
+                if (wifiLock?.isHeld == false) wifiLock?.acquire()
+            } else if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("طريقة الاستخدام")
+            .setMessage(
+                "• حرّك إصبعاً واحداً لتحريك المؤشر.\n" +
+                        "• نقرة خفيفة = ضغط.\n" +
+                        "• اضغط مطولاً ثم حرّك = سحب.\n" +
+                        "• إصبعان = تمرير.\n" +
+                        "• نقرة بإصبعين = رجوع.\n" +
+                        "• أزرار صوت الجوال تتحكم بصوت التابلت."
+            )
+            .setPositiveButton("حسناً", null)
+            .show()
+    }
+
     private fun showRemote() {
         inRemote = true
+        lockWifi(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         back = {
             AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -510,27 +662,34 @@ class MainActivity : Activity() {
 
         val top = LinearLayout(this)
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(16), dp(14), dp(12), dp(6))
-        val tt = label(Client.tablet.ifEmpty { "التابلت" }, 18f, Color.WHITE, true)
-        top.addView(tt, lpw())
-        val dot = label("", 13f, green, true)
-        dot.setPadding(0, 0, dp(10), 0)
+        top.setPadding(dp(16), dp(12), dp(12), dp(8))
+        val tl = LinearLayout(this)
+        tl.orientation = LinearLayout.VERTICAL
+        tl.addView(label(Client.tablet.ifEmpty { "التابلت" }, 18f, Color.WHITE, true))
+        val dot = label("", 12f, green, true)
         statusDot = dot
-        top.addView(dot)
-        top.addView(button("قطع", false, 13f) { leaveRemote() })
+        tl.addView(dot)
+        top.addView(tl, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(button("؟", false, 15f) { showHelp() }, LinearLayout.LayoutParams(dp(46), -2).also { it.marginEnd = dp(8) })
+        top.addView(button("قطع", false, 14f) { leaveRemote() })
         root.addView(top)
 
         val body = FrameLayout(this)
         root.addView(body, lp(-1, 0).also { it.weight = 1f })
 
-        val tabs = LinearLayout(this)
-        tabs.setPadding(dp(8), dp(6), dp(8), dp(8))
+        val nav = LinearLayout(this)
+        nav.setPadding(dp(6), dp(6), dp(6), dp(8))
+        nav.setBackgroundColor(Color.rgb(18, 20, 28))
+        val icons = listOf("🖱", "🎚", "⌨", "📱")
         val names = listOf("الماوس", "التحكم", "الكتابة", "التطبيقات")
-        val btns = ArrayList<TextView>()
+        val items = ArrayList<Pair<TextView, TextView>>()
         fun select(i: Int) {
             remoteTab = i
-            for ((k, b) in btns.withIndex()) {
-                b.background = rounded(if (k == i) violet else chipBg, 12)
+            for ((k, p) in items.withIndex()) {
+                val on = k == i
+                p.first.alpha = if (on) 1f else 0.55f
+                p.second.setTextColor(if (on) Color.rgb(196, 181, 253) else sub)
+                (p.first.parent as View).background = if (on) rounded(Color.argb(45, 139, 92, 246), 14) else null
             }
             body.removeAllViews()
             main.removeCallbacks(poll)
@@ -546,12 +705,25 @@ class MainActivity : Activity() {
                 else -> body.addView(appsTab(), FrameLayout.LayoutParams(-1, -1))
             }
         }
-        for ((i, n) in names.withIndex()) {
-            val b = button(n, false, 14f) { select(i) }
-            btns.add(b)
-            tabs.addView(b, lpw().also { it.marginStart = dp(if (i == 0) 0 else 6) })
+        for (i in 0 until 4) {
+            val c = LinearLayout(this)
+            c.orientation = LinearLayout.VERTICAL
+            c.gravity = Gravity.CENTER
+            c.setPadding(0, dp(8), 0, dp(6))
+            val ic = label(icons[i], 22f)
+            ic.gravity = Gravity.CENTER
+            val tx = label(names[i], 12f, sub, true)
+            tx.gravity = Gravity.CENTER
+            c.addView(ic, lp(-1, -2))
+            c.addView(tx, lp(-1, -2))
+            c.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                select(i)
+            }
+            items.add(ic to tx)
+            nav.addView(c, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginStart = dp(if (i == 0) 0 else 4) })
         }
-        root.addView(tabs)
+        root.addView(nav)
         setScreen(root)
         select(remoteTab.coerceIn(0, 3))
         onClientStatus()
@@ -560,52 +732,32 @@ class MainActivity : Activity() {
     private fun leaveRemote() {
         wantConnected = false
         inRemote = false
+        autoTried = true
+        lockWifi(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         main.removeCallbacks(poll)
         Client.close()
         showPhoneHome()
     }
 
-    private fun sysRow(): LinearLayout {
-        val r = LinearLayout(this)
-        r.addView(button("◁  رجوع", false, 15f) { Client.send("BACK") }, lpw())
-        r.addView(button("○  الرئيسية", false, 15f) { Client.send("HOME") }, lpw().also { it.marginStart = dp(8) })
-        r.addView(button("□  الأخيرة", false, 15f) { Client.send("RECENTS") }, lpw().also { it.marginStart = dp(8) })
-        return r
-    }
-
     private fun padTab(): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(14), dp(6), dp(14), dp(4))
+        col.setPadding(dp(14), dp(4), dp(14), dp(10))
         val pad = Touchpad(this)
         pad.sens = Store.sens(this)
         pad.send = { Client.send(it) }
         col.addView(pad, lp(-1, 0).also { it.weight = 1f })
         col.addView(
-            label("حرّك بإصبع · نقرة = ضغط · اضغط مطولاً ثم حرّك = سحب · إصبعان = تمرير · نقرة بإصبعين = رجوع", 12f, sub)
-                .also { it.gravity = Gravity.CENTER; it.setPadding(dp(4), dp(8), dp(4), dp(8)) }
+            row(
+                key("◁") { Client.send("BACK") },
+                key("○") { Client.send("HOME") },
+                key("□") { Client.send("RECENTS") },
+                key("🔉") { Client.send("VOL-") },
+                key("🔊") { Client.send("VOL+") }
+            ),
+            gap(lp(-1, -2), 12)
         )
-        col.addView(sysRow())
-        val sr = LinearLayout(this)
-        sr.gravity = Gravity.CENTER_VERTICAL
-        sr.addView(label("الحساسية", 13f, sub), lp(-2, -2))
-        val sb = SeekBar(this)
-        sb.max = 100
-        sb.progress = (((pad.sens - 0.5f) / 3.0f) * 100).toInt().coerceIn(0, 100)
-        tint(sb)
-        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                pad.sens = 0.5f + p / 100f * 3.0f
-            }
-
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {
-                Store.setSens(this@MainActivity, pad.sens)
-            }
-        })
-        sr.addView(sb, lpw().also { it.marginStart = dp(10) })
-        col.addView(sr, gap(lp(-1, -2), 6))
         return col
     }
 
@@ -618,12 +770,14 @@ class MainActivity : Activity() {
         val sv = ScrollView(this)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(8), dp(16), dp(16))
+        col.setPadding(dp(16), dp(4), dp(16), dp(20))
         sv.addView(col)
 
+        // volume
+        val vc = cardBox()
         val vl = label("الصوت", 15f, Color.WHITE, true)
         volLabel = vl
-        col.addView(vl)
+        vc.addView(vl)
         val vb = SeekBar(this)
         vb.max = 100
         tint(vb)
@@ -644,21 +798,17 @@ class MainActivity : Activity() {
                 touching = false
             }
         })
-        col.addView(vb, gap(lp(-1, -2), 4))
-        val vr = LinearLayout(this)
-        vr.addView(button("−", false, 20f) { Client.send("VOL-") }, lpw())
-        vr.addView(button("كتم", false, 15f) { Client.send("MUTE") }, lpw().also { it.marginStart = dp(8) })
-        vr.addView(button("+", false, 20f) { Client.send("VOL+") }, lpw().also { it.marginStart = dp(8) })
-        col.addView(vr, gap(lp(-1, -2), 8))
+        vc.addView(vb, gap(lp(-1, -2), 6))
+        vc.addView(row(key("−", 24f) { Client.send("VOL-") }, key("🔇", 20f) { Client.send("MUTE") }, key("+", 24f) { Client.send("VOL+") }), gap(lp(-1, -2), 10))
+        col.addView(vc, lp(-1, -2))
 
-        col.addView(label("الوسائط", 15f, Color.WHITE, true), gap(lp(-2, -2), 18))
-        val mr = LinearLayout(this)
-        mr.addView(button("⏮", false, 20f) { Client.send("MEDIA prev") }, lpw())
-        mr.addView(button("⏯", false, 20f) { Client.send("MEDIA play") }, lpw().also { it.marginStart = dp(8) })
-        mr.addView(button("⏭", false, 20f) { Client.send("MEDIA next") }, lpw().also { it.marginStart = dp(8) })
-        col.addView(mr, gap(lp(-1, -2), 8))
+        // media
+        col.addView(sec("الوسائط"))
+        col.addView(row(key("⏮") { Client.send("MEDIA prev") }, key("⏯", 24f, true) { Client.send("MEDIA play") }, key("⏭") { Client.send("MEDIA next") }))
 
-        col.addView(label("سطوع الشاشة", 15f, Color.WHITE, true), gap(lp(-2, -2), 18))
+        // brightness
+        col.addView(sec("سطوع الشاشة"))
+        val bc = cardBox()
         val bb = SeekBar(this)
         bb.max = 100
         tint(bb)
@@ -676,19 +826,36 @@ class MainActivity : Activity() {
                 touching = false
             }
         })
-        col.addView(bb, gap(lp(-1, -2), 4))
+        bc.addView(bb, lp(-1, -2))
+        col.addView(bc, lp(-1, -2))
 
-        col.addView(label("النظام", 15f, Color.WHITE, true), gap(lp(-2, -2), 18))
-        col.addView(sysRow(), gap(lp(-1, -2), 8))
-        fun pair(a: String, ca: String, b: String, cb: String) {
-            val r = LinearLayout(this)
-            r.addView(button(a, false, 14f) { Client.send(ca) }, lpw())
-            r.addView(button(b, false, 14f) { Client.send(cb) }, lpw().also { it.marginStart = dp(8) })
-            col.addView(r, gap(lp(-1, -2), 8))
-        }
-        pair("الإشعارات", "NOTIF", "الإعدادات السريعة", "QS")
-        pair("لقطة شاشة", "SHOT", "قفل الشاشة", "LOCK")
-        pair("قائمة الإغلاق", "POWER", "إيقاظ الشاشة", "WAKE")
+        // mouse speed
+        col.addView(sec("سرعة الماوس"))
+        val mc = cardBox()
+        val mb = SeekBar(this)
+        mb.max = 100
+        mb.progress = (((Store.sens(this) - 0.5f) / 3.0f) * 100).toInt().coerceIn(0, 100)
+        tint(mb)
+        mb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {}
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Store.setSens(this@MainActivity, 0.5f + (s?.progress ?: 50) / 100f * 3.0f)
+            }
+        })
+        mc.addView(mb, lp(-1, -2))
+        mc.addView(
+            row(label("بطيء", 12f, sub).also { it.gravity = Gravity.START }, label("سريع", 12f, sub).also { it.gravity = Gravity.END }),
+            lp(-1, -2)
+        )
+        col.addView(mc, lp(-1, -2))
+
+        // system
+        col.addView(sec("النظام"))
+        col.addView(row(key("◁") { Client.send("BACK") }, key("○") { Client.send("HOME") }, key("□") { Client.send("RECENTS") }))
+        col.addView(row(key("🔔 الإشعارات", 13f) { Client.send("NOTIF") }, key("⚙ سريعة", 13f) { Client.send("QS") }), gap(lp(-1, -2), 8))
+        col.addView(row(key("📸 لقطة", 13f) { Client.send("SHOT") }, key("🔒 قفل", 13f) { Client.send("LOCK") }), gap(lp(-1, -2), 8))
+        col.addView(row(key("⏻ إغلاق", 13f) { Client.send("POWER") }, key("☀ إيقاظ", 13f) { Client.send("WAKE") }), gap(lp(-1, -2), 8))
         return sv
     }
 
