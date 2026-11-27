@@ -270,7 +270,22 @@ class MainActivity : Activity() {
         col.addView(roleCard("📱", "هذا هو الجوال", "الريموت: ماوس وصوت وكتابة وتطبيقات") { setRole("phone") }, lp(-1, -2))
         col.addView(roleCard("📟", "هذا هو التابلت", "الجهاز الذي سيتم التحكم به") { setRole("tablet") }, gap(lp(-1, -2), 12))
         col.addView(label("ثبّت التطبيق على الجهازين ثم اختر لكل جهاز دوره. تظهر هذه الشاشة مرة واحدة فقط.", 12f, sub).also { it.setPadding(dp(6), dp(20), dp(6), 0) })
+        footer(col)
         setScreen(sv)
+    }
+
+
+    private fun footer(col: LinearLayout) {
+        val v = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        val t = label("الإصدار $v  ·  سياسة الخصوصية", 12f, sub)
+        t.gravity = Gravity.CENTER
+        t.setPadding(dp(8), dp(22), dp(8), dp(8))
+        t.setOnClickListener { openPrivacy() }
+        col.addView(t, lp(-1, -2))
     }
 
     private fun changeRole(col: LinearLayout) {
@@ -293,6 +308,69 @@ class MainActivity : Activity() {
 
     private var leftView: TextView? = null
 
+    private val privacyUrl = "https://ehssandev.github.io/my-way/privacy.html"
+
+    private fun openPrivacy() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(privacyUrl)))
+        } catch (e: Exception) {
+            toast(privacyUrl)
+        }
+    }
+
+    /** Prominent disclosure and consent required before the accessibility service is enabled. */
+    private fun consentThen(next: () -> Unit) {
+        if (cfg().getBoolean("consent", false)) {
+            next()
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("إفصاح عن استخدام خدمة إمكانية الوصول")
+            .setMessage(
+                "يحتاج Tab Remote إلى خدمة إمكانية الوصول (AccessibilityService) على هذا التابلت فقط، " +
+                        "ليتمكن جوالك المقترن من التحكم به.\n\n" +
+                        "تُستخدم الخدمة من أجل:\n" +
+                        "• تنفيذ النقر والسحب والتمرير حسب أوامرك من الجوال.\n" +
+                        "• أزرار النظام: رجوع، الرئيسية، الأخيرة، الإشعارات، قفل الشاشة، لقطة الشاشة.\n" +
+                        "• الكتابة في حقل النص الذي تحدده على التابلت (يقرأ التطبيق هذا الحقل وحده لإضافة ما تكتبه).\n" +
+                        "• رسم مؤشر الماوس فوق الشاشة.\n\n" +
+                        "لا يقرأ التطبيق محتوى شاشتك ولا يخزّنه ولا يرسله إلى أي جهة، ولا ينفّذ أي إجراء " +
+                        "إلا بأمر مباشر منك من جوال أقترنتَ به. تعمل الاتصالات داخل شبكتك المحلية فقط. " +
+                        "يمكنك إيقاف الخدمة في أي وقت من إعدادات إمكانية الوصول."
+            )
+            .setPositiveButton("أوافق") { _, _ ->
+                cfg().edit().putBoolean("consent", true).apply()
+                next()
+            }
+            .setNeutralButton("سياسة الخصوصية") { _, _ -> openPrivacy() }
+            .setNegativeButton("لا أوافق", null)
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun requestProjection() {
+        try {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            @Suppress("DEPRECATION")
+            startActivityForResult(mpm.createScreenCaptureIntent(), 77)
+        } catch (e: Exception) {
+            toast("تعذر فتح نافذة المشاركة")
+        }
+    }
+
+    private fun startMirrorFlow() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 78)
+        } else requestProjection()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 78) requestProjection()
+    }
+
     private fun showTablet() {
         back = null
         inRemote = false
@@ -314,9 +392,11 @@ class MainActivity : Activity() {
         } else {
             st.addView(label("اضغط الزر، ثم اختر «Tab Remote» وفعّله. هذا يسمح للجوال بالنقر والتمرير على هذا التابلت.", 13f, sub).also { it.setPadding(0, dp(10), 0, dp(12)) })
             st.addView(button("فتح الإعدادات", true, 16f) {
-                try {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                } catch (e: Exception) {
+                consentThen {
+                    try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    } catch (e: Exception) {
+                    }
                 }
             }, lp(-1, -2))
         }
@@ -361,13 +441,7 @@ class MainActivity : Activity() {
             if (Mirror.ready) {
                 stopService(Intent(this, MirrorService::class.java))
             } else {
-                try {
-                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(mpm.createScreenCaptureIntent(), 77)
-                } catch (e: Exception) {
-                    toast("تعذر فتح نافذة المشاركة")
-                }
+                startMirrorFlow()
             }
         }, lp(-1, -2))
         col.addView(mr, gap(lp(-1, -2), 12))
@@ -412,6 +486,7 @@ class MainActivity : Activity() {
                 .also { it.setPadding(dp(6), dp(18), dp(6), 0) }
         )
         changeRole(col)
+        footer(col)
         setScreen(sv)
 
         if (leftView != null) {
