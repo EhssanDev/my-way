@@ -21,6 +21,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
+import android.media.projection.MediaProjectionManager
 import android.view.HapticFeedbackConstants
 import android.net.wifi.WifiManager
 import android.view.KeyEvent
@@ -190,6 +191,14 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77 && resultCode == RESULT_OK && data != null) {
+            startForegroundService(Intent(this, MirrorService::class.java).putExtra("code", resultCode).putExtra("data", data))
+        }
+    }
+
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         val b = back
         if (b != null) b() else super.onBackPressed()
@@ -329,6 +338,24 @@ class MainActivity : Activity() {
             }, lp(-1, -2))
         }
         col.addView(pc, gap(lp(-1, -2), 12))
+
+        val mr = cardBox()
+        mr.addView(head("3", "مشاركة الشاشة (اختياري)", pill(if (Mirror.ready) "جاهزة ✓" else "متوقفة", if (Mirror.ready) green else sub)))
+        mr.addView(label("تسمح للجوال بعرض شاشة التابلت والتحكم بها باللمس. عند ظهور نافذة النظام اختر «الشاشة بالكامل».", 13f, sub).also { it.setPadding(0, dp(10), 0, dp(12)) })
+        mr.addView(button(if (Mirror.ready) "إيقاف المشاركة" else "السماح بمشاركة الشاشة", !Mirror.ready, 15f) {
+            if (Mirror.ready) {
+                stopService(Intent(this, MirrorService::class.java))
+            } else {
+                try {
+                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(mpm.createScreenCaptureIntent(), 77)
+                } catch (e: Exception) {
+                    toast("تعذر فتح نافذة المشاركة")
+                }
+            }
+        }, lp(-1, -2))
+        col.addView(mr, gap(lp(-1, -2), 12))
 
         val devs = Host.devices(this)
         if (devs.isNotEmpty()) {
@@ -556,6 +583,10 @@ class MainActivity : Activity() {
     }
 
     private fun onClientStatus() {
+        if (Client.status != 2 && mirrorOn) {
+            mirrorOn = false
+            applyPad?.invoke()
+        }
         if (!inRemote) return
         statusDot?.let {
             it.text = when (Client.status) {
@@ -598,6 +629,12 @@ class MainActivity : Activity() {
             }
 
             p[0] == "APPS_END" -> appsAdapter?.notifyDataSetChanged()
+            l == "MIRROR OK" -> Client.openVideo { b -> mirrorView?.show(b) }
+            l == "MIRROR NO" -> {
+                mirrorOn = false
+                applyPad?.invoke()
+                toast("على التابلت اضغط «السماح بمشاركة الشاشة» أولاً")
+            }
             p[0] == "ERR" && l.contains("bright-permission") -> toast("امنح التابلت إذن السطوع من شاشته أولاً")
         }
     }
@@ -740,14 +777,46 @@ class MainActivity : Activity() {
         showPhoneHome()
     }
 
+    private var mirrorOn = false
+    private var mirrorView: MirrorView? = null
+    private var applyPad: (() -> Unit)? = null
+
     private fun padTab(): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(14), dp(4), dp(14), dp(10))
-        val pad = Touchpad(this)
-        pad.sens = Store.sens(this)
-        pad.send = { Client.sendFast(it) }
-        col.addView(pad, lp(-1, 0).also { it.weight = 1f })
+        val toggle = button("", false, 14f) {}
+        val area = FrameLayout(this)
+        fun render() {
+            toggle.text = if (mirrorOn) "📺 عرض الشاشة يعمل · اضغط للإيقاف" else "📺 عرض شاشة التابلت"
+            toggle.background = rounded(if (mirrorOn) violet else chipBg, 14)
+            area.removeAllViews()
+            if (mirrorOn) {
+                val mv = MirrorView(this)
+                mv.send = { Client.send(it) }
+                mirrorView = mv
+                area.addView(mv, FrameLayout.LayoutParams(-1, -1))
+            } else {
+                mirrorView = null
+                val pad = Touchpad(this)
+                pad.sens = Store.sens(this)
+                pad.send = { Client.sendFast(it) }
+                area.addView(pad, FrameLayout.LayoutParams(-1, -1))
+            }
+        }
+        applyPad = { render() }
+        toggle.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            mirrorOn = !mirrorOn
+            if (mirrorOn) Client.send("MIRROR 1") else {
+                Client.send("MIRROR 0")
+                Client.closeVideo()
+            }
+            render()
+        }
+        render()
+        col.addView(toggle, gap(lp(-1, -2), 0))
+        col.addView(area, gap(lp(-1, 0), 10).also { it.weight = 1f })
         col.addView(
             row(
                 key("◁") { Client.send("BACK") },

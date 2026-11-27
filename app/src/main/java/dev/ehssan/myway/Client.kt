@@ -5,6 +5,10 @@ import android.os.Handler
 import android.os.Looper
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -62,6 +66,56 @@ object Client {
         if (status == 2) q.offer(s)
     }
 
+    @Volatile private var vsock: Socket? = null
+    private var lastHost = ""
+    private var lastPort = 0
+
+    fun closeVideo() {
+        try {
+            vsock?.close()
+        } catch (e: Exception) {
+        }
+        vsock = null
+    }
+
+    /** Opens the screen-sharing stream; [onFrame] runs on the main thread. */
+    fun openVideo(onFrame: (Bitmap) -> Unit) {
+        closeVideo()
+        val h = lastHost
+        val p = lastPort
+        val t = uTok
+        val g = gen
+        Thread {
+            try {
+                val s = Socket()
+                s.connect(InetSocketAddress(h, p), 4000)
+                s.tcpNoDelay = true
+                vsock = s
+                val o = s.getOutputStream()
+                o.write(("VID " + t + "\n").toByteArray())
+                o.flush()
+                val di = DataInputStream(BufferedInputStream(s.getInputStream(), 65536))
+                while (true) { // skip the greeting line
+                    if (di.read() == 10) break
+                }
+                while (g == gen) {
+                    val n = di.readInt()
+                    if (n <= 0 || n > 3_000_000) break
+                    val b = ByteArray(n)
+                    di.readFully(b)
+                    val bm = BitmapFactory.decodeByteArray(b, 0, n)
+                    if (bm != null) main.post { onFrame(bm) }
+                }
+            } catch (e: Exception) {
+            } finally {
+                try {
+                    vsock?.close()
+                } catch (e: Exception) {
+                }
+            }
+        }.start()
+    }
+
     @Volatile private var udp: DatagramSocket? = null
     private var uAddr: InetAddress? = null
     private var uPort = 0
@@ -106,6 +160,7 @@ object Client {
         gen++
         status = 0
         closeUdp()
+        closeVideo()
         try {
             sock?.close()
         } catch (e: Exception) {
@@ -120,6 +175,8 @@ object Client {
             sock?.close()
         } catch (e: Exception) {
         }
+        lastHost = host
+        lastPort = port
         val g = ++gen
         status = 1
         main.post { onStatus?.invoke() }

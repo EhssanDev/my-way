@@ -313,6 +313,7 @@ class TabService : AccessibilityService() {
     private fun handle(s: Socket) {
         var who = ""
         var tok = ""
+        var keep = false
         try {
             s.tcpNoDelay = true
             s.soTimeout = 20000
@@ -328,6 +329,14 @@ class TabService : AccessibilityService() {
             val nonce = Net.rnd(16)
             out("CHAL " + Net.hex(nonce))
             val first = rd.readLine() ?: return
+            if (first.startsWith("VID ")) {
+                val t = first.substring(4).trim()
+                if (Host.sessions.containsKey(t) && Mirror.wanted) {
+                    keep = true
+                    Mirror.attach(s)
+                }
+                return
+            }
             val a = first.split(" ", limit = 3)
             if (a.size < 3) {
                 out("FAIL format")
@@ -391,7 +400,10 @@ class TabService : AccessibilityService() {
             }
         } catch (e: Exception) {
         } finally {
-            if (tok.isNotEmpty()) Host.sessions.remove(tok)
+            if (tok.isNotEmpty()) {
+                Host.sessions.remove(tok)
+                Mirror.stopStream()
+            }
             if (who.isNotEmpty()) {
                 Host.live.remove(who)
                 main.post {
@@ -399,9 +411,11 @@ class TabService : AccessibilityService() {
                     Host.onChange?.invoke()
                 }
             }
-            try {
-                s.close()
-            } catch (e: Exception) {
+            if (!keep) {
+                try {
+                    s.close()
+                } catch (e: Exception) {
+                }
             }
         }
     }
@@ -431,6 +445,31 @@ class TabService : AccessibilityService() {
             }
 
             "TAP" -> main.post { ensureCursor(); tap(px, py, 40) }
+            "MIRROR" -> if (p[1] == "1") {
+                if (Mirror.ready) {
+                    Mirror.wanted = true
+                    out("MIRROR OK")
+                } else out("MIRROR NO")
+            } else Mirror.stopStream()
+
+            "TD" -> {
+                val x = p[1].toFloat()
+                val y = p[2].toFloat()
+                main.post { absTo(x, y); dragStart() }
+            }
+
+            "TM" -> {
+                val x = p[1].toFloat()
+                val y = p[2].toFloat()
+                main.post { absTo(x, y); if (dStroke != null) dragPump() }
+            }
+
+            "TU" -> {
+                val x = p[1].toFloat()
+                val y = p[2].toFloat()
+                main.post { absTo(x, y); dragEnd() }
+            }
+
             "DS" -> main.post { dragStart() }
             "DE" -> main.post { dragEnd() }
             "SCR" -> {
@@ -654,9 +693,17 @@ class TabService : AccessibilityService() {
     private var dLy = 0f
     private var dEnd = false
 
+    private fun absTo(x: Float, y: Float) {
+        val dm = screen()
+        px = (x * dm.widthPixels).coerceIn(0f, dm.widthPixels - 1f)
+        py = (y * dm.heightPixels).coerceIn(0f, dm.heightPixels - 1f)
+        cx = px
+        cy = py
+        cursor?.visibility = View.GONE
+    }
+
     private fun dragStart() {
         if (dStroke != null) return
-        ensureCursor()
         dLx = px
         dLy = py
         dEnd = false
