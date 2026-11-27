@@ -33,6 +33,8 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.io.PrintWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -51,6 +53,7 @@ object Host {
     @Volatile var ip = ""
     @Volatile var port = 0
     val live = CopyOnWriteArrayList<String>()
+    val sessions = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     var onChange: (() -> Unit)? = null
 
     private fun p(ctx: Context) = ctx.getSharedPreferences("host", Context.MODE_PRIVATE)
@@ -146,8 +149,8 @@ class TabService : AccessibilityService() {
                 cy = py
                 animating = false
             } else {
-                cx += ex * 0.55f
-                cy += ey * 0.55f
+                cx += ex * 0.8f
+                cy += ey * 0.8f
                 Choreographer.getInstance().postFrameCallback(this)
             }
             v.translationX = cx
@@ -155,6 +158,7 @@ class TabService : AccessibilityService() {
         }
     }
     private var server: ServerSocket? = null
+    private var udp: DatagramSocket? = null
     private var nsd: NsdManager? = null
     private var reg: NsdManager.RegistrationListener? = null
 
@@ -184,6 +188,10 @@ class TabService : AccessibilityService() {
         }
         try {
             reg?.let { nsd?.unregisterService(it) }
+        } catch (e: Exception) {
+        }
+        try {
+            udp?.close()
         } catch (e: Exception) {
         }
         removeCursor()
@@ -221,6 +229,7 @@ class TabService : AccessibilityService() {
             }
             server = ss
             Host.port = ss.localPort
+            startUdp(ss.localPort)
             Host.ip = localIp()
             main.post {
                 registerNsd(ss.localPort)
@@ -257,8 +266,53 @@ class TabService : AccessibilityService() {
         }
     }
 
+    private fun queueMove(dx: Float, dy: Float) {
+        synchronized(mvLock) {
+            mdx += dx
+            mdy += dy
+            if (!mPosted) {
+                mPosted = true
+                main.post {
+                    var a: Float
+                    var b: Float
+                    synchronized(mvLock) {
+                        a = mdx
+                        b = mdy
+                        mdx = 0f
+                        mdy = 0f
+                        mPosted = false
+                    }
+                    move(a, b)
+                }
+            }
+        }
+    }
+
+    private fun startUdp(port: Int) {
+        Thread {
+            try {
+                val ds = DatagramSocket(port)
+                udp = ds
+                val buf = ByteArray(128)
+                val pk = DatagramPacket(buf, buf.size)
+                while (!ds.isClosed) {
+                    pk.length = buf.size
+                    ds.receive(pk)
+                    val t = String(pk.data, 0, pk.length).split(" ")
+                    if (t.size == 3 && Host.sessions.containsKey(t[0])) {
+                        val dx = t[1].toFloatOrNull() ?: continue
+                        val dy = t[2].toFloatOrNull() ?: continue
+                        queueMove(dx, dy)
+                    }
+                }
+            } catch (e: Exception) {
+            }
+        }.start()
+    }
+
     private fun handle(s: Socket) {
         var who = ""
+        var tok = ""
         try {
             s.tcpNoDelay = true
             s.soTimeout = 20000
@@ -321,6 +375,9 @@ class TabService : AccessibilityService() {
                 }
             }
             who = name
+            tok = Net.hex(Net.rnd(8))
+            Host.sessions[tok] = true
+            out("TOKEN " + tok)
             s.soTimeout = 0
             Host.live.add(who)
             main.post { Host.onChange?.invoke() }
@@ -334,6 +391,7 @@ class TabService : AccessibilityService() {
             }
         } catch (e: Exception) {
         } finally {
+            if (tok.isNotEmpty()) Host.sessions.remove(tok)
             if (who.isNotEmpty()) {
                 Host.live.remove(who)
                 main.post {
@@ -369,25 +427,7 @@ class TabService : AccessibilityService() {
             "M" -> {
                 val dx = p[1].toFloat()
                 val dy = p[2].toFloat()
-                synchronized(mvLock) {
-                    mdx += dx
-                    mdy += dy
-                    if (!mPosted) {
-                        mPosted = true
-                        main.post {
-                            var a: Float
-                            var b: Float
-                            synchronized(mvLock) {
-                                a = mdx
-                                b = mdy
-                                mdx = 0f
-                                mdy = 0f
-                                mPosted = false
-                            }
-                            move(a, b)
-                        }
-                    }
-                }
+                queueMove(dx, dy)
             }
 
             "TAP" -> main.post { ensureCursor(); tap(px, py, 40) }

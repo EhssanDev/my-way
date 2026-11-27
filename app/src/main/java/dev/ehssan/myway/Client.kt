@@ -9,7 +9,11 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.io.PrintWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.Executors
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -58,9 +62,50 @@ object Client {
         if (status == 2) q.offer(s)
     }
 
+    @Volatile private var udp: DatagramSocket? = null
+    private var uAddr: InetAddress? = null
+    private var uPort = 0
+    private var uTok = ""
+    private val ex = Executors.newSingleThreadExecutor()
+
+    private fun closeUdp() {
+        try {
+            udp?.close()
+        } catch (e: Exception) {
+        }
+        udp = null
+    }
+
+    private fun openUdp(h: String, p: Int, t: String) {
+        closeUdp()
+        try {
+            uAddr = InetAddress.getByName(h)
+            uPort = p
+            uTok = t
+            udp = DatagramSocket()
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Pointer moves go over UDP (no retransmit stalls); everything else stays on TCP. */
+    fun sendFast(s: String) {
+        if (status != 2) return
+        val u = udp
+        if (u != null && s.startsWith("M ")) {
+            val b = (uTok + " " + s.substring(2)).toByteArray()
+            ex.execute {
+                try {
+                    u.send(DatagramPacket(b, b.size, uAddr, uPort))
+                } catch (e: Exception) {
+                }
+            }
+        } else q.offer(s)
+    }
+
     fun close() {
         gen++
         status = 0
+        closeUdp()
         try {
             sock?.close()
         } catch (e: Exception) {
@@ -143,6 +188,10 @@ object Client {
                 w.start()
                 while (g == gen) {
                     val l = rd.readLine() ?: break
+                    if (l.startsWith("TOKEN ")) {
+                        openUdp(host, port, l.substring(6).trim())
+                        continue
+                    }
                     main.post { onLine?.invoke(l) }
                 }
                 w.interrupt()
@@ -158,6 +207,7 @@ object Client {
             }
             if (g == gen) {
                 status = 0
+                closeUdp()
                 try {
                     sock?.close()
                 } catch (e: Exception) {

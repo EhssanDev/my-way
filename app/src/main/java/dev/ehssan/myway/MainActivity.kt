@@ -746,7 +746,7 @@ class MainActivity : Activity() {
         col.setPadding(dp(14), dp(4), dp(14), dp(10))
         val pad = Touchpad(this)
         pad.sens = Store.sens(this)
-        pad.send = { Client.send(it) }
+        pad.send = { Client.sendFast(it) }
         col.addView(pad, lp(-1, 0).also { it.weight = 1f })
         col.addView(
             row(

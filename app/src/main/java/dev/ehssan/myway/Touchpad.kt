@@ -188,6 +188,7 @@ class Touchpad(ctx: Context) : View(ctx) {
                     lx = x
                     ly = y
                 }
+                flush(false)
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
